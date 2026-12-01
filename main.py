@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 # from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pwdlib import PasswordHash
 from fastapi.security import OAuth2PasswordRequestForm
+from auth_dependencies import oauth2_scheme
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_async_db
 from sqlalchemy import select
@@ -139,6 +140,27 @@ app = FastAPI(
 )
 
 
+
+@app.post("/auth/token")
+def login_for_swagger(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db)
+):
+    login_result = user_login(
+        UserLogin(
+            username=form_data.username,
+            password=form_data.password
+        ),
+        db
+    )
+
+    return {
+        "access_token": login_result["access_token"],
+        "token_type": "bearer"
+    }
+
+
+
 #Register cloudinary
 app.include_router(cloudinary_router)
 
@@ -179,44 +201,78 @@ def user_login(
     login: UserLogin,
     db: Session = Depends(get_db)
 ):
+    print(">>> USER_LOGIN FUNCTION CALLED <<<")
+
     user = db.query(models.User).filter_by(
         username=login.username,
         is_active=True
     ).first()
 
+    print("USERNAME RECEIVED:", login.username)
+    print("USER FOUND:", user is not None)
+    print("HASH STARTS WITH ARGON2:", user.password_hash.startswith("$argon2") if user else None)
+    print("HASH PREFIX:", repr(user.password_hash[:20]))
     if user is None:
         raise HTTPException(
             status_code=401,
             detail="Invalid username or password"
         )
 
+
+
+
+
+
     # Password verification
+    # if user.password_hash.startswith("$argon2"):
+    #     password_valid = password_hash.verify(
+    #         login.password,
+    #         user.password_hash
+    #     )
+    # else:
+    #     password_valid = check_password_hash(
+    #         user.password_hash,
+    #         login.password
+    #     )
+
+    #     if password_valid:
+    #         user.password_hash = password_hash.hash(login.password)
+    #         db.commit()
+
+    # if not password_valid:
+    #     raise HTTPException(
+    #         status_code=401,
+    #         detail="Invalid username or password"
+    #     )
+
+    # if user.role not in ["admin", "staff", "student"]:
+    #     raise HTTPException(
+    #         status_code=403,
+    #         detail="Invalid user role"
+    #     )
+
+
+
+
     if user.password_hash.startswith("$argon2"):
+        print("ARGON2 BRANCH ENTERED")
+
         password_valid = password_hash.verify(
             login.password,
             user.password_hash
-        )
-    else:
-        password_valid = check_password_hash(
-            user.password_hash,
-            login.password
-        )
+    )
 
-        if password_valid:
-            user.password_hash = password_hash.hash(login.password)
-            db.commit()
+    print("PASSWORD VALID:", password_valid)
 
-    if not password_valid:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid username or password"
-        )
 
-    if user.role not in ["admin", "staff", "student"]:
-        raise HTTPException(
-            status_code=403,
-            detail="Invalid user role"
-        )
+
+
+
+
+
+
+
+
 
     # Generate Access Token
     access_token = create_access_token(
@@ -263,6 +319,49 @@ def refresh_access_token(
         models.User.is_active == True
     ).first()
 
+
+
+    print("LOGIN USERNAME:", login.username)
+    print("USER FOUND:", user is not None)
+    print("PASSWORD VALID:", password_valid)
+
+
+
+# Password verification
+    if user.password_hash.startswith("$argon2"):
+        password_valid = password_hash.verify(
+            login.password,
+            user.password_hash
+    )
+    else:
+        password_valid = check_password_hash(
+            user.password_hash,
+            login.password
+    )
+
+    if password_valid:
+        user.password_hash = password_hash.hash(login.password)
+        db.commit()
+
+    print("PASSWORD VALID:", password_valid)
+
+    if not password_valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password"
+    )
+    print("ARGON2 BRANCH ENTERED")
+
+
+    password_valid = password_hash.verify(
+        login.password,
+        user.password_hash
+    )
+
+    print("PASSWORD VALID:", password_valid)
+
+
+
     if user is None:
         raise HTTPException(
             status_code=401,
@@ -294,21 +393,42 @@ def refresh_access_token(
 
 
     # Verify password using the appropriate hashing algorithm
-    if user.password_hash.startswith("$argon2"):
-        password_valid = password_hash.verify(
-            login.password,
-            user.password_hash
-        )
-    else:
-        password_valid = check_password_hash(
-            user.password_hash,
-            login.password
-        )
+    # if user.password_hash.startswith("$argon2"):
+    #     password_valid = password_hash.verify(
+    #         login.password,
+    #         user.password_hash
+    #     )
+    # else:
+    #     password_valid = check_password_hash(
+    #         user.password_hash,
+    #         login.password
+    #     )
 
-        # Upgrade old Werkzeug hash to Argon2
-        if password_valid:
-            user.password_hash = password_hash.hash(login.password)
-            db.commit()
+
+
+
+
+        # # Upgrade old Werkzeug hash to Argon2
+        # if password_valid:
+        #     user.password_hash = password_hash.hash(login.password)
+        #     db.commit()
+
+
+        # print("PASSWORD VALID:", password_valid) 
+
+
+
+
+    if user.password_hash.startswith("$argon2"):
+        print("ARGON2 BRANCH ENTERED")
+
+
+        password_valid = password_hash.verify(
+            login.password, 
+            user.password_hash
+            )
+        print("PASSWORD VALID:", password_valid)
+
 
     if not password_valid:
         raise HTTPException(
