@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from jose import jwt, JWTError
 
 from fastapi import Depends, HTTPException
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import OAuth2PasswordBearer
 
 from sqlalchemy.orm import Session
 
@@ -19,10 +19,15 @@ load_dotenv()
 SECRET_KEY = os.getenv("SECRET_KEY")
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 
-security = HTTPBearer()
+# OAuth2 Bearer Token
+oauth2_scheme = OAuth2PasswordBearer(
+    tokenUrl="/auth/token"
+)
 
 
+# Verify JWT Access Token
 def verify_access_token(token: str):
+
     try:
         payload = jwt.decode(
             token,
@@ -55,7 +60,9 @@ def verify_access_token(token: str):
         )
 
 
+# Verify JWT Refresh Token
 def verify_refresh_token(token: str):
+
     try:
         payload = jwt.decode(
             token,
@@ -88,11 +95,11 @@ def verify_refresh_token(token: str):
         )
 
 
+# Get Current Logged-in User
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+    token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db)
 ):
-    token = credentials.credentials
 
     payload = verify_access_token(token)
 
@@ -112,11 +119,13 @@ def get_current_user(
     return user
 
 
+# Role-Based Authorization
 def role_required(required_role: str):
 
     def role_checker(
         current_user: models.User = Depends(get_current_user)
     ):
+
         if current_user.role != required_role:
             raise HTTPException(
                 status_code=403,
@@ -133,6 +142,7 @@ def roles_required(allowed_roles: list):
     def role_checker(
         current_user: models.User = Depends(get_current_user)
     ):
+
         if current_user.role not in allowed_roles:
             raise HTTPException(
                 status_code=403,
