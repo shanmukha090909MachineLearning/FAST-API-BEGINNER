@@ -1,0 +1,1017 @@
+
+from fastapi import FastAPI, Depends, HTTPException
+from sqlalchemy.orm import Session
+from sqlalchemy import text
+from database import async_engine
+from schemas import *
+from fastapi import HTTPException
+from typing import Optional
+from pydantic import BaseModel
+from werkzeug.security import check_password_hash, generate_password_hash
+from jose import JWTError, jwt
+from datetime import datetime, timedelta, timezone
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pwdlib import PasswordHash
+from sqlalchemy.ext.asyncio import AsyncSession
+from database import get_async_db
+from sqlalchemy import select
+from fastapi import Depends
+from cloudinary_routes import router as cloudinary_router
+from werkzeug.security import(
+    generate_password_hash,
+    check_password_hash
+)
+
+from auth_dependencies import (
+    verify_access_token,
+    verify_refresh_token,
+    get_current_user,
+    role_required,
+    roles_required
+)
+
+
+
+
+from pwdlib import PasswordHash
+
+import models
+import crud
+import os
+from dotenv import load_dotenv
+
+from database import engine, get_db
+from schemas import (
+    StudentCreate,
+    StudentUpdate,
+    StudentPatch,
+    StudentResponse,
+    DepartmentCreate,
+    DepartmentUpdate,
+    DepartmentResponse,
+    CourseCreate,
+    CourseUpdate,
+    CourseResponse,
+    StaffCreate,
+    StaffUpdate,
+    StaffResponse,
+    UserLogin,
+    UserResponse,
+    StudentCreate,
+    UserCreate,
+    Token,
+    AdminUserCreate
+)
+
+password_hash = PasswordHash.recommended()
+
+
+load_dotenv()
+
+# JWT Configuration
+SECRET_KEY = os.getenv("SECRET_KEY")
+ALGORITHM = os.getenv("ALGORITHM", "HS256")
+
+ACCESS_TOKEN_EXPIRE_MINUTES = int(
+    os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
+)
+
+REFRESH_TOKEN_EXPIRE_DAYS = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS","7"))
+
+if not SECRET_KEY:
+    raise ValueError("SECRET_KEY is missing from environment variables")
+
+
+# Generate JWT Access Token
+def create_access_token(data: dict):
+    to_encode = data.copy()
+
+    expire = datetime.now(timezone.utc) + timedelta(
+        minutes=ACCESS_TOKEN_EXPIRE_MINUTES
+    )
+
+    to_encode.update({"exp": expire,"type" :"access"})
+
+    encoded_jwt = jwt.encode(
+        to_encode,
+        SECRET_KEY,
+        algorithm=ALGORITHM
+    )
+
+    return encoded_jwt
+
+
+
+
+def create_refresh_token(data: dict):
+
+    to_encode = data.copy()
+
+    expire = datetime.now(timezone.utc) + timedelta(
+        days=REFRESH_TOKEN_EXPIRE_DAYS
+    )
+
+    to_encode.update({
+        "exp": expire,
+        "type": "refresh"
+    })
+
+    encoded_jwt = jwt.encode(
+        to_encode,
+        SECRET_KEY,
+        algorithm=ALGORITHM
+    )
+
+    return encoded_jwt
+
+
+# Verify JWT Access Token
+def verify_access_token(token: str):
+
+    try:
+        payload = jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=[ALGORITHM]
+        )
+
+        user_id = payload.get("sub")
+        role = payload.get("role")
+
+        token_type = payload.get("type", "access")
+
+        if token_type != "access":
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid token type"
+    )
+
+        if user_id is None or role is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid token"
+            )
+
+        return payload
+
+    except JWTError:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token"
+        )    
+
+def verify_refresh_token(token: str):
+    try:
+        payload = jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=[ALGORITHM]
+        )
+
+        user_id = payload.get("sub")
+        role = payload.get("role")
+        token_type = payload.get("type")
+
+        if token_type != "refresh":
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid token type"
+            )
+
+        if user_id is None or role is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid refresh token"
+            )
+
+        return payload
+
+    except JWTError:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired refresh token"
+        )     
+       
+
+# OAuth2 Bearer Token
+security = HTTPBearer()
+
+# Get Current Logged-in User
+# Get Current Logged-in User
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    db: Session = Depends(get_db)
+):
+
+    token = credentials.credentials
+
+    payload = verify_access_token(token)
+
+    user_id = int(payload["sub"])
+
+    user = db.query(models.User).filter(
+        models.User.id == user_id,
+        models.User.is_active == True
+    ).first()
+
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="User not found or inactive"
+        )
+
+    return user
+
+
+
+# Role-Based Authorization
+def role_required(required_role: str):
+
+    def role_checker(
+        current_user: models.User = Depends(get_current_user)
+    ):
+
+        if current_user.role != required_role:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to access this resource"
+            )
+
+        return current_user
+
+    return role_checker
+def roles_required(allowed_roles: list):
+
+    def role_checker(
+        current_user: models.User = Depends(get_current_user)
+    ):
+
+        if current_user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=403,
+                detail="You don't have permission to access this resource"
+            )
+
+        return current_user
+
+    return role_checker
+
+
+# Create database tables
+models.Base.metadata.create_all(bind=engine)
+
+
+
+
+# Create FastAPI application
+app = FastAPI(
+    title="Student Management API",
+    description="FastAPI CRUD Operations Project",
+    version="1.0.0"
+)
+
+
+#Register cloudinary
+app.include_router(cloudinary_router)
+
+
+# HOME
+@app.get("/")
+def home():
+    return {"message": "Welcome to Student Management API"}
+
+
+# ADMIN LOGIN
+@app.post("/auth/admin-login", response_model=UserResponse)
+def admin_login(
+    login: UserLogin,
+    db: Session = Depends(get_db)
+):
+    admin = db.query(models.User).filter_by(
+        username=login.username,
+        role="admin",
+        is_active=True
+    ).first()
+
+    if admin is None or not check_password_hash(
+        admin.password_hash,
+        login.password
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password"
+        )
+
+    return admin
+   
+#auth login
+
+@app.post("/auth/login", response_model=Token)
+def user_login(
+    login: UserLogin,
+    db: Session = Depends(get_db)
+):
+    user = db.query(models.User).filter_by(
+        username=login.username,
+        is_active=True
+    ).first()
+
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password"
+        )
+
+    # Password verification
+    if user.password_hash.startswith("$argon2"):
+        password_valid = password_hash.verify(
+            login.password,
+            user.password_hash
+        )
+    else:
+        password_valid = check_password_hash(
+            user.password_hash,
+            login.password
+        )
+
+        if password_valid:
+            user.password_hash = password_hash.hash(login.password)
+            db.commit()
+
+    if not password_valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password"
+        )
+
+    if user.role not in ["admin", "staff", "student"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid user role"
+        )
+
+    # Generate Access Token
+    access_token = create_access_token(
+        data={
+            "sub": str(user.id),
+            "role": user.role
+        }
+    )
+
+    refresh_token = create_refresh_token(
+    data={
+        "sub": str(user.id),
+        "role": user.role
+    }
+)
+
+
+    # Return response
+    return {
+        "access_token": access_token,
+        "refresh_token": refresh_token,
+        "token_type": "bearer",
+        "user_id": user.id,
+        "username": user.username,
+        "role": user.role
+    }
+
+
+
+
+    
+
+@app.post("/auth/refresh")
+def refresh_access_token(
+    request:RefreshTokenRequest,
+    db: Session = Depends(get_db)
+):
+    payload = verify_refresh_token(request.refresh_token)
+
+    user_id = int(payload["sub"])
+
+    user = db.query(models.User).filter(
+        models.User.id == user_id,
+        models.User.is_active == True
+    ).first()
+
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="User not found or inactive"
+        )
+
+    if user.role not in ["admin", "staff", "student"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid user role"
+        )
+
+    new_access_token = create_access_token(
+        data={
+            "sub": str(user.id),
+            "role": user.role
+        }
+    )
+
+    return {
+        "access_token": new_access_token,
+        "token_type": "bearer"
+    }
+
+
+
+
+
+
+
+    # Verify password using the appropriate hashing algorithm
+    if user.password_hash.startswith("$argon2"):
+        password_valid = password_hash.verify(
+            login.password,
+            user.password_hash
+        )
+    else:
+        password_valid = check_password_hash(
+            user.password_hash,
+            login.password
+        )
+
+        # Upgrade old Werkzeug hash to Argon2
+        if password_valid:
+            user.password_hash = password_hash.hash(login.password)
+            db.commit()
+
+    if not password_valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password"
+        )
+
+    if user.role not in ["admin", "staff", "student"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid user role"
+        )
+
+    access_token = create_access_token(
+        data={
+            "sub": str(user.id),
+            "role": user.role
+        }
+    )
+
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "user_id": user.id,
+        "username": user.username,
+        "role": user.role
+    }
+
+
+
+@app.post("/auth/register", response_model=UserResponse)
+def register_user(
+    user: UserCreate,
+    db: Session = Depends(get_db)
+):
+    if user.role not in ["staff", "student"]:
+        raise HTTPException(
+            status_code=400,
+            detail="Only Staff and Student registration is allowed"
+        )
+
+    existing_user = db.query(models.User).filter(
+        (models.User.username == user.username) |
+        (models.User.email == user.email)
+    ).first()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=400,
+            detail="Username or email already exists"
+        )
+
+    new_user = models.User(
+        username=user.username,
+        email=user.email,
+        password_hash=generate_password_hash(user.password),
+        role=user.role,
+        is_active=True
+    )
+
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+    return new_user
+
+
+
+
+
+
+
+
+
+
+
+@app.post("/admin/create-user")
+def admin_create_user(
+    data: AdminUserCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
+
+    # Validate role and profile details
+    if data.role == "staff":
+        if data.staff is None or data.student is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="Staff details are required"
+            )
+        email = data.staff.email
+
+    elif data.role == "student":
+        if data.student is None or data.staff is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="Student details are required"
+            )
+        email = data.student.email
+
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Only Staff and Student accounts can be created"
+        )
+
+    # Check duplicate login details
+    existing_user = db.query(models.User).filter(
+        (models.User.username == data.username) |
+        (models.User.email == email)
+    ).first()
+
+    if existing_user:
+        raise HTTPException(
+            status_code=400,
+            detail="Username or email already exists"
+        )
+
+    try:
+        # Create login account
+        new_user = models.User(
+            username=data.username,
+            email=email,
+            password_hash=generate_password_hash(data.password),
+            role=data.role,
+            is_active=True
+        )
+
+        db.add(new_user)
+        db.flush()
+
+        # Create and link Staff profile
+        if data.role == "staff":
+            profile = models.Staff(
+                **data.staff.model_dump(),
+                user_id=new_user.id
+            )
+
+        # Create and link Student profile
+        else:
+            profile = models.Student(
+                **data.student.model_dump(),
+                user_id=new_user.id
+            )
+
+        db.add(profile)
+        db.commit()
+        db.refresh(new_user)
+
+        return {
+            "message": "User and profile created successfully",
+            "user_id": new_user.id,
+            "username": new_user.username,
+            "role": new_user.role
+        }
+
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="Account creation failed. Check profile details and duplicate records."
+        )
+
+
+
+
+# CREATE STUDENT
+@app.get("/students/{student_id}", response_model=StudentResponse)
+@app.get("/students/me", response_model=StudentResponse)
+def read_student(
+    student_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        roles_required(["admin", "staff", "student"])
+    )
+):
+
+    # Student: Automatically retrieve their own profile
+    if current_user.role == "student":
+
+        student = db.query(models.Student).filter(
+            models.Student.user_id == current_user.id
+        ).first()
+
+        if student is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Student profile not found"
+            )
+
+        if student_id is not None and student.id != student_id:
+            raise HTTPException(
+                status_code=403,
+                detail="You can only access your own profile"
+            )
+
+        return student
+
+    # Admin and Staff: Student ID is required
+    if student_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide a student_id"
+        )
+
+    student = crud.get_student(db, student_id)
+
+    if student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Student not found"
+        )
+
+    return student
+
+
+
+@app.get("/students/")
+def read_students(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
+    students = crud.get_students(db)
+    return students
+
+
+
+# UPDATE STUDENT
+# UPDATE STUDENT
+@app.put("/students/{student_id}", response_model=StudentResponse)
+def update_student(
+    student_id: int,
+    student: StudentUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        roles_required(["admin"])
+    )
+):
+
+    updated_student = crud.update_student(
+        db, student_id, student
+    )
+
+    if updated_student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Student not found"
+        )
+
+    return updated_student
+
+
+# DELETE STUDENT
+# DELETE STUDENT
+@app.delete("/students/{student_id}")
+def delete_student(
+    student_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        roles_required(["admin"])
+    )
+):
+
+    deleted_student = crud.delete_student(db, student_id)
+
+    if deleted_student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Student not found"
+        )
+
+    return {
+        "message": "Student deleted successfully",
+        "student_id": student_id
+    }
+
+
+@app.patch("/students/{student_id}", response_model=StudentResponse)
+def patch_student(
+    student_id: int,
+    student: StudentPatch,
+    db: Session = Depends(get_db)
+):
+
+    updated_student = crud.patch_student(
+        db, student_id, student
+    )
+
+    if updated_student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Student not found"
+        )
+
+    return updated_student
+
+
+# ==============================
+# DEPARTMENT API ENDPOINTS
+# ==============================
+
+# CREATE DEPARTMENT
+@app.post("/departments/", response_model=DepartmentResponse, status_code=201)
+def create_department(
+    department: DepartmentCreate,
+    db: Session = Depends(get_db)
+):
+    return crud.create_department(db, department)
+
+
+# GET ALL DEPARTMENTS
+@app.get("/departments/", response_model=list[DepartmentResponse])
+def read_departments(db: Session = Depends(get_db)):
+    return crud.get_departments(db)
+
+
+# GET DEPARTMENT BY ID
+@app.get("/departments/{department_id}", response_model=DepartmentResponse)
+def read_department(
+    department_id: int,
+    db: Session = Depends(get_db)
+):
+    department = crud.get_department(db, department_id)
+
+    if department is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Department not found"
+        )
+
+    return department
+
+
+# UPDATE DEPARTMENT
+@app.put("/departments/{department_id}", response_model=DepartmentResponse)
+def update_department(
+    department_id: int,
+    department: DepartmentUpdate,
+    db: Session = Depends(get_db)
+):
+    updated_department = crud.update_department(
+        db, department_id, department
+    )
+
+    if updated_department is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Department not found"
+        )
+
+    return updated_department
+
+
+# DELETE DEPARTMENT
+@app.delete("/departments/{department_id}")
+def delete_department(
+    department_id: int,
+    db: Session = Depends(get_db)
+):
+    deleted_department = crud.delete_department(db, department_id)
+
+    if deleted_department is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Department not found"
+        )
+
+    return {
+        "message": "Department deleted successfully",
+        "department_id": department_id
+    }
+
+
+# ==============================
+# COURSE API ENDPOINTS
+# ==============================
+
+# CREATE COURSE
+@app.post("/courses/", response_model=CourseResponse, status_code=201)
+def create_course(
+    course: CourseCreate,
+    db: Session = Depends(get_db)
+):
+    return crud.create_course(db, course)
+
+
+# GET ALL COURSES
+@app.get("/courses/", response_model=list[CourseResponse])
+def read_courses(db: Session = Depends(get_db)):
+    return crud.get_courses(db)
+
+
+# GET COURSE BY ID
+@app.get("/courses/{course_id}", response_model=CourseResponse)
+def read_course(
+    course_id: int,
+    db: Session = Depends(get_db)
+):
+    course = crud.get_course(db, course_id)
+
+    if course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    return course
+
+
+# UPDATE COURSE
+@app.put("/courses/{course_id}", response_model=CourseResponse)
+def update_course(
+    course_id: int,
+    course: CourseUpdate,
+    db: Session = Depends(get_db)
+):
+    updated_course = crud.update_course(db, course_id, course)
+
+    if updated_course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    return updated_course
+
+
+# DELETE COURSE
+@app.delete("/courses/{course_id}")
+def delete_course(
+    course_id: int,
+    db: Session = Depends(get_db)
+):
+    deleted_course = crud.delete_course(db, course_id)
+
+    if deleted_course is None:
+        raise HTTPException(status_code=404, detail="Course not found")
+
+    return {
+        "message": "Course deleted successfully",
+        "course_id": course_id
+    }
+
+
+# ==============================
+# STAFF API ENDPOINTS
+# ==============================
+
+# CREATE STAFF
+@app.post("/staff/", response_model=StaffResponse, status_code=201)
+def create_staff(
+    staff: StaffCreate,
+    db: Session = Depends(get_db)
+):
+    return crud.create_staff(db, staff)
+
+
+# GET ALL STAFF
+@app.get("/staff/", response_model=list[StaffResponse])
+def read_staff_members(db: Session = Depends(get_db)):
+    return crud.get_staff_members(db)
+
+
+# GET STAFF BY ID
+
+@app.get("/staff/{staff_id}", response_model=StaffResponse)
+@app.get("/staff/me", response_model=StaffResponse)
+def read_staff(
+    staff_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        roles_required(["admin", "staff"])
+    )
+):
+
+    # Staff: Automatically retrieve their own profile
+    if current_user.role == "staff":
+
+        staff_member = db.query(models.Staff).filter(
+            models.Staff.user_id == current_user.id
+        ).first()
+
+        if staff_member is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Staff profile not found"
+            )
+
+        if staff_id is not None and staff_member.id != staff_id:
+            raise HTTPException(
+                status_code=403,
+                detail="You can only access your own Staff profile"
+            )
+
+        return staff_member
+
+    # Admin: Must provide staff_id
+    if staff_id is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide a staff_id"
+        )
+
+    staff_member = crud.get_staff(db, staff_id)
+
+    if staff_member is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Staff member not found"
+        )
+
+    return staff_member
+
+
+# UPDATE STAFF
+@app.put("/staff/{staff_id}", response_model=StaffResponse)
+def update_staff(
+    staff_id: int,
+    staff: StaffUpdate,
+    db: Session = Depends(get_db)
+):
+    updated_staff = crud.update_staff(db, staff_id, staff)
+
+    if updated_staff is None:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+
+    return updated_staff
+
+
+# DELETE STAFF
+@app.delete("/staff/{staff_id}")
+def delete_staff(staff_id: int, db: Session = Depends(get_db)):
+    deleted_staff = crud.delete_staff(db, staff_id)
+
+    if deleted_staff is None:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+
+    return {
+        "message": "Staff member deleted successfully",
+        "staff_id": staff_id
+    }
+
+
+
+
+@app.get("/test-async-db")
+async def test_async_db():
+    async with async_engine.connect() as connection:
+        result = await connection.execute(text("SELECT 1"))
+
+        return {
+            "message": "Async database connection successful",
+            "result": result.scalar()
+        }
+
+
+
+
+# Existing synchronous Student API
+@app.get("/students/")
+def get_students(db: Session = Depends(get_db)):
+    # Your existing code
+    ...
+
+
+# New asynchronous Student API
+@app.get("/async-students/")
+async def get_students_async(
+    db: AsyncSession = Depends(get_async_db)
+):
+    result = await db.execute(
+        select(models.Student)
+    )
+
+    students = result.scalars().all()
+
+    return students
+
+
+
