@@ -196,6 +196,7 @@ def admin_login(
    
 #auth login
 
+
 @app.post("/auth/login", response_model=Token)
 def user_login(
     login: UserLogin,
@@ -203,78 +204,65 @@ def user_login(
 ):
     print(">>> USER_LOGIN FUNCTION CALLED <<<")
 
-    user = db.query(models.User).filter_by(
-        username=login.username,
-        is_active=True
+    # Retrieve active user
+    user = db.query(models.User).filter(
+        models.User.username == login.username,
+        models.User.is_active == True
     ).first()
 
     print("USERNAME RECEIVED:", login.username)
     print("USER FOUND:", user is not None)
-    print("HASH STARTS WITH ARGON2:", user.password_hash.startswith("$argon2") if user else None)
-    print("HASH PREFIX:", repr(user.password_hash[:20]))
+
     if user is None:
         raise HTTPException(
             status_code=401,
             detail="Invalid username or password"
         )
 
-
-
-
-
+    # Validate user role
+    if user.role not in ["admin", "staff", "student"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid user role"
+        )
 
     # Password verification
-    # if user.password_hash.startswith("$argon2"):
-    #     password_valid = password_hash.verify(
-    #         login.password,
-    #         user.password_hash
-    #     )
-    # else:
-    #     password_valid = check_password_hash(
-    #         user.password_hash,
-    #         login.password
-    #     )
-
-    #     if password_valid:
-    #         user.password_hash = password_hash.hash(login.password)
-    #         db.commit()
-
-    # if not password_valid:
-    #     raise HTTPException(
-    #         status_code=401,
-    #         detail="Invalid username or password"
-    #     )
-
-    # if user.role not in ["admin", "staff", "student"]:
-    #     raise HTTPException(
-    #         status_code=403,
-    #         detail="Invalid user role"
-    #     )
-
-
-
+    password_valid = False
 
     if user.password_hash.startswith("$argon2"):
+
         print("ARGON2 BRANCH ENTERED")
 
         password_valid = password_hash.verify(
             login.password,
             user.password_hash
-    )
+        )
+
+    else:
+
+        print("WERKZEUG BRANCH ENTERED")
+
+        password_valid = check_password_hash(
+            user.password_hash,
+            login.password
+        )
+
+        # Upgrade Werkzeug hash to Argon2
+        if password_valid:
+            user.password_hash = password_hash.hash(
+                login.password
+            )
+            db.commit()
 
     print("PASSWORD VALID:", password_valid)
 
+    if not password_valid:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password"
+        )
 
-
-
-
-
-
-
-
-
-
-    # Generate Access Token
+    # Generate access token
     access_token = create_access_token(
         data={
             "sub": str(user.id),
@@ -282,13 +270,13 @@ def user_login(
         }
     )
 
+    # Generate refresh token
     refresh_token = create_refresh_token(
-    data={
-        "sub": str(user.id),
-        "role": user.role
-    }
-)
-
+        data={
+            "sub": str(user.id),
+            "role": user.role
+        }
+    )
 
     # Return response
     return {
@@ -327,21 +315,44 @@ def refresh_access_token(
 
 
 
-# Password verification
+    # Check whether user exists and is active
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=401,
+            detail="User not found or inactive"
+        )
+
+    # Validate user role
+    if user.role not in ["admin", "staff", "student"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Invalid user role"
+        )
+
+  
+ # Password verification
+
+
+    # Password verification
+    password_valid = False
+
     if user.password_hash.startswith("$argon2"):
         password_valid = password_hash.verify(
             login.password,
             user.password_hash
-    )
+        )
     else:
         password_valid = check_password_hash(
             user.password_hash,
             login.password
-    )
+        )
 
-    if password_valid:
-        user.password_hash = password_hash.hash(login.password)
-        db.commit()
+        # Upgrade Werkzeug hash to Argon2
+        if password_valid:
+            user.password_hash = password_hash.hash(
+                login.password
+            )
+            db.commit()
 
     print("PASSWORD VALID:", password_valid)
 
@@ -349,31 +360,9 @@ def refresh_access_token(
         raise HTTPException(
             status_code=401,
             detail="Invalid username or password"
-    )
-    print("ARGON2 BRANCH ENTERED")
-
-
-    password_valid = password_hash.verify(
-        login.password,
-        user.password_hash
-    )
-
-    print("PASSWORD VALID:", password_valid)
-
-
-
-    if user is None:
-        raise HTTPException(
-            status_code=401,
-            detail="User not found or inactive"
         )
 
-    if user.role not in ["admin", "staff", "student"]:
-        raise HTTPException(
-            status_code=403,
-            detail="Invalid user role"
-        )
-
+    # Generate access token
     new_access_token = create_access_token(
         data={
             "sub": str(user.id),
@@ -385,6 +374,7 @@ def refresh_access_token(
         "access_token": new_access_token,
         "token_type": "bearer"
     }
+
 
 
 
@@ -471,8 +461,7 @@ def register_user(
         )
 
     existing_user = db.query(models.User).filter(
-        (models.User.username == user.username) |
-        (models.User.email == user.email)
+        models.User.username == user.username  
     ).first()
 
     if existing_user:
@@ -595,45 +584,36 @@ def admin_create_user(
 
 
 
-# CREATE STUDENT
-@app.get("/students/{student_id}", response_model=StudentResponse)
+# CREATE STUDENT(me)
 @app.get("/students/me", response_model=StudentResponse)
-def read_student(
-    student_id: Optional[int] = None,
+def read_my_student_profile(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("student"))
+):
+    student = db.query(models.Student).filter(
+        models.Student.user_id == current_user.id
+    ).first()
+
+    if student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Student profile not found"
+        )
+
+    return student
+
+
+
+#create Student
+
+@app.get("/students/{student_id}", response_model=StudentResponse)
+def read_student_by_id(
+    student_id: int,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(
         roles_required(["admin", "staff", "student"])
     )
 ):
-
-    # Student: Automatically retrieve their own profile
-    if current_user.role == "student":
-
-        student = db.query(models.Student).filter(
-            models.Student.user_id == current_user.id
-        ).first()
-
-        if student is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Student profile not found"
-            )
-
-        if student_id is not None and student.id != student_id:
-            raise HTTPException(
-                status_code=403,
-                detail="You can only access your own profile"
-            )
-
-        return student
-
-    # Admin and Staff: Student ID is required
-    if student_id is None:
-        raise HTTPException(
-            status_code=400,
-            detail="Please provide a student_id"
-        )
-
     student = crud.get_student(db, student_id)
 
     if student is None:
@@ -642,14 +622,23 @@ def read_student(
             detail="Student not found"
         )
 
-    return student
+    # Students can access only their own profile
+    if current_user.role == "student":
+        if student.user_id != current_user.id:
+            raise HTTPException(
+                status_code=403,
+                detail="You can only access your own profile"
+            )
 
+    return student
 
 
 @app.get("/students/")
 def read_students(
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(role_required("admin"))
+    current_user: models.User = Depends(
+        roles_required(["staff", "admin"])
+    )
 ):
     students = crud.get_students(db)
     return students
@@ -706,11 +695,14 @@ def delete_student(
     }
 
 
+
+#PATCH STUDENT
 @app.patch("/students/{student_id}", response_model=StudentResponse)
 def patch_student(
     student_id: int,
     student: StudentPatch,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
 
     updated_student = crud.patch_student(
@@ -724,8 +716,6 @@ def patch_student(
         )
 
     return updated_student
-
-
 # ==============================
 # DEPARTMENT API ENDPOINTS
 # ==============================
@@ -734,22 +724,31 @@ def patch_student(
 @app.post("/departments/", response_model=DepartmentResponse, status_code=201)
 def create_department(
     department: DepartmentCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     return crud.create_department(db, department)
 
 
+
+
+# GET ALL DEPARTMENTS
 # GET ALL DEPARTMENTS
 @app.get("/departments/", response_model=list[DepartmentResponse])
-def read_departments(db: Session = Depends(get_db)):
+def read_departments(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
     return crud.get_departments(db)
 
 
 # GET DEPARTMENT BY ID
+# GET DEPARTMENT BY ID
 @app.get("/departments/{department_id}", response_model=DepartmentResponse)
 def read_department(
     department_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     department = crud.get_department(db, department_id)
 
@@ -762,12 +761,14 @@ def read_department(
     return department
 
 
+
 # UPDATE DEPARTMENT
 @app.put("/departments/{department_id}", response_model=DepartmentResponse)
 def update_department(
     department_id: int,
     department: DepartmentUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     updated_department = crud.update_department(
         db, department_id, department
@@ -782,11 +783,17 @@ def update_department(
     return updated_department
 
 
+
+
+
+
+
 # DELETE DEPARTMENT
 @app.delete("/departments/{department_id}")
 def delete_department(
     department_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     deleted_department = crud.delete_department(db, department_id)
 
@@ -801,7 +808,6 @@ def delete_department(
         "department_id": department_id
     }
 
-
 # ==============================
 # COURSE API ENDPOINTS
 # ==============================
@@ -810,14 +816,18 @@ def delete_department(
 @app.post("/courses/", response_model=CourseResponse, status_code=201)
 def create_course(
     course: CourseCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     return crud.create_course(db, course)
 
 
 # GET ALL COURSES
 @app.get("/courses/", response_model=list[CourseResponse])
-def read_courses(db: Session = Depends(get_db)):
+def read_courses(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
     return crud.get_courses(db)
 
 
@@ -825,7 +835,8 @@ def read_courses(db: Session = Depends(get_db)):
 @app.get("/courses/{course_id}", response_model=CourseResponse)
 def read_course(
     course_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     course = crud.get_course(db, course_id)
 
@@ -834,13 +845,13 @@ def read_course(
 
     return course
 
-
 # UPDATE COURSE
 @app.put("/courses/{course_id}", response_model=CourseResponse)
 def update_course(
     course_id: int,
     course: CourseUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     updated_course = crud.update_course(db, course_id, course)
 
@@ -851,10 +862,12 @@ def update_course(
 
 
 # DELETE COURSE
+
 @app.delete("/courses/{course_id}")
 def delete_course(
     course_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     deleted_course = crud.delete_course(db, course_id)
 
@@ -866,7 +879,6 @@ def delete_course(
         "course_id": course_id
     }
 
-
 # ==============================
 # STAFF API ENDPOINTS
 # ==============================
@@ -875,19 +887,24 @@ def delete_course(
 @app.post("/staff/", response_model=StaffResponse, status_code=201)
 def create_staff(
     staff: StaffCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     return crud.create_staff(db, staff)
 
 
+
+# GET ALL STAFF
 # GET ALL STAFF
 @app.get("/staff/", response_model=list[StaffResponse])
-def read_staff_members(db: Session = Depends(get_db)):
+def read_staff_members(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
     return crud.get_staff_members(db)
 
-
 # GET STAFF BY ID
-
+# GET STAFF BY ID / GET MY STAFF PROFILE
 @app.get("/staff/{staff_id}", response_model=StaffResponse)
 @app.get("/staff/me", response_model=StaffResponse)
 def read_staff(
@@ -938,11 +955,13 @@ def read_staff(
 
 
 # UPDATE STAFF
+
 @app.put("/staff/{staff_id}", response_model=StaffResponse)
 def update_staff(
     staff_id: int,
     staff: StaffUpdate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
 ):
     updated_staff = crud.update_staff(db, staff_id, staff)
 
@@ -951,10 +970,13 @@ def update_staff(
 
     return updated_staff
 
-
 # DELETE STAFF
 @app.delete("/staff/{staff_id}")
-def delete_staff(staff_id: int, db: Session = Depends(get_db)):
+def delete_staff(
+    staff_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
     deleted_staff = crud.delete_staff(db, staff_id)
 
     if deleted_staff is None:
@@ -964,7 +986,6 @@ def delete_staff(staff_id: int, db: Session = Depends(get_db)):
         "message": "Staff member deleted successfully",
         "staff_id": staff_id
     }
-
 
 
 
@@ -982,10 +1003,6 @@ async def test_async_db():
 
 
 # Existing synchronous Student API
-@app.get("/students/")
-def get_students(db: Session = Depends(get_db)):
-    # Your existing code
-    ...
 
 
 # New asynchronous Student API
@@ -1000,6 +1017,7 @@ async def get_students_async(
     students = result.scalars().all()
 
     return students
+
 
 
 
