@@ -597,7 +597,6 @@ def admin_create_user(
 
 
 
-
 # CREATE STUDENT(me)
 @app.get("/students/me", response_model=StudentResponse, tags=["Students"])
 def read_my_student_profile(
@@ -918,44 +917,32 @@ def read_staff_members(
 
 # GET STAFF BY ID
 # GET STAFF BY ID / GET MY STAFF PROFILE
-@app.get("/staff/{staff_id}", response_model=StaffResponse, tags = ["Staff"])
-@app.get("/staff/me", response_model=StaffResponse, tags = ["Staff"])
-def read_staff(
-    staff_id: Optional[int] = None,
+# GET MY STAFF PROFILE
+@app.get("/staff/me", response_model=StaffResponse, tags=["Staff"])
+def read_my_staff_profile(
     db: Session = Depends(get_db),
-    current_user: models.User = Depends(
-        roles_required(["admin", "staff"])
-    )
+    current_user: models.User = Depends(role_required("staff"))
 ):
+    staff_member = db.query(models.Staff).filter(
+        models.Staff.user_id == current_user.id
+    ).first()
 
-    # Staff: Automatically retrieve their own profile
-    if current_user.role == "staff":
-
-        staff_member = db.query(models.Staff).filter(
-            models.Staff.user_id == current_user.id
-        ).first()
-
-        if staff_member is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Staff profile not found"
-            )
-
-        if staff_id is not None and staff_member.id != staff_id:
-            raise HTTPException(
-                status_code=403,
-                detail="You can only access your own Staff profile"
-            )
-
-        return staff_member
-
-    # Admin: Must provide staff_id
-    if staff_id is None:
+    if staff_member is None:
         raise HTTPException(
-            status_code=400,
-            detail="Please provide a staff_id"
+            status_code=404,
+            detail="Staff profile not found"
         )
 
+    return staff_member
+
+
+# GET STAFF BY ID
+@app.get("/staff/{staff_id}", response_model=StaffResponse, tags=["Staff"])
+def read_staff_by_id(
+    staff_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
     staff_member = crud.get_staff(db, staff_id)
 
     if staff_member is None:
@@ -965,6 +952,11 @@ def read_staff(
         )
 
     return staff_member
+
+
+
+
+
 
 
 # UPDATE STAFF
