@@ -134,14 +134,31 @@ def create_refresh_token(data: dict):
 
 # Create FastAPI application
 app = FastAPI(
-    title="Student Management API",
-    description="FastAPI CRUD Operations Project",
-    version="1.0.0"
+    title="Student Management System",
+    openapi_tags=[
+        {
+            "name": "Admin",
+        },
+        {
+            "name": "Staff",
+        },
+        {
+            "name": "Students",
+        },
+        {
+            "name": "Departments"
+        },
+        {
+            "name": "Courses"
+        }
+    ]
 )
 
 
 
-@app.post("/auth/token")
+
+
+@app.post("/auth/token", tags = ["Authentication"])
 def login_for_swagger(
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db)
@@ -172,7 +189,8 @@ def home():
 
 
 # ADMIN LOGIN
-@app.post("/auth/admin-login", response_model=UserResponse)
+
+@app.post("/auth/admin-login", response_model=UserResponse, tags=["Admin"])
 def admin_login(
     login: UserLogin,
     db: Session = Depends(get_db)
@@ -183,21 +201,41 @@ def admin_login(
         is_active=True
     ).first()
 
-    if admin is None or not check_password_hash(
-        admin.password_hash,
-        login.password
-    ):
+    if admin is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid username or password"
+        )
+
+    # Verify password using the stored hash algorithm
+    if admin.password_hash.startswith("$argon2"):
+        password_valid = password_hash.verify(
+            login.password,
+            admin.password_hash
+        )
+    else:
+        password_valid = check_password_hash(
+            admin.password_hash,
+            login.password
+        )
+
+        # Upgrade a valid Werkzeug hash to Argon2
+        if password_valid:
+            admin.password_hash = password_hash.hash(login.password)
+            db.commit()
+
+    if not password_valid:
         raise HTTPException(
             status_code=401,
             detail="Invalid username or password"
         )
 
     return admin
-   
+
 #auth login
 
 
-@app.post("/auth/login", response_model=Token)
+@app.post("/auth/login", response_model=Token, tags=["Authentication"])
 def user_login(
     login: UserLogin,
     db: Session = Depends(get_db)
@@ -293,76 +331,50 @@ def user_login(
 
     
 
-@app.post("/auth/refresh")
+@app.post("/auth/refresh", tags=["Authentication"])
 def refresh_access_token(
-    request:RefreshTokenRequest,
+    request: RefreshTokenRequest,
     db: Session = Depends(get_db)
 ):
+    # Step 1: Verify the refresh token
     payload = verify_refresh_token(request.refresh_token)
 
-    user_id = int(payload["sub"])
+    # Step 2: Extract and validate the user ID
+    try:
+        user_id = int(payload["sub"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid refresh token"
+        )
 
+    # Step 3: Find the active user in the database
     user = db.query(models.User).filter(
         models.User.id == user_id,
         models.User.is_active == True
     ).first()
 
-
-
-    print("LOGIN USERNAME:", login.username)
-    print("USER FOUND:", user is not None)
-    print("PASSWORD VALID:", password_valid)
-
-
-
-    # Check whether user exists and is active
-    if user is None or not user.is_active:
+    if user is None:
         raise HTTPException(
             status_code=401,
             detail="User not found or inactive"
         )
 
-    # Validate user role
+    # Step 4: Confirm the user's role is still valid
     if user.role not in ["admin", "staff", "student"]:
         raise HTTPException(
             status_code=403,
             detail="Invalid user role"
         )
 
-  
- # Password verification
-
-
-    # Password verification
-    password_valid = False
-
-    if user.password_hash.startswith("$argon2"):
-        password_valid = password_hash.verify(
-            login.password,
-            user.password_hash
-        )
-    else:
-        password_valid = check_password_hash(
-            user.password_hash,
-            login.password
-        )
-
-        # Upgrade Werkzeug hash to Argon2
-        if password_valid:
-            user.password_hash = password_hash.hash(
-                login.password
-            )
-            db.commit()
-
-    print("PASSWORD VALID:", password_valid)
-
-    if not password_valid:
+    # Reject tokens issued under an outdated role
+    if payload.get("role") != user.role:
         raise HTTPException(
             status_code=401,
-            detail="Invalid username or password"
+            detail="User role has changed. Please log in again."
         )
 
-    # Generate access token
+    # Step 5: Generate a new access token
     new_access_token = create_access_token(
         data={
             "sub": str(user.id),
@@ -370,10 +382,12 @@ def refresh_access_token(
         }
     )
 
+    # Step 6: Return the new access token
     return {
         "access_token": new_access_token,
         "token_type": "bearer"
     }
+
 
 
 
@@ -449,7 +463,7 @@ def refresh_access_token(
 
 
 
-@app.post("/auth/register", response_model=UserResponse)
+@app.post("/auth/register", response_model=UserResponse, tags=["Authentication"])
 def register_user(
     user: UserCreate,
     db: Session = Depends(get_db)
@@ -494,7 +508,7 @@ def register_user(
 
 
 
-@app.post("/admin/create-user")
+@app.post("/admin/create-user", tags =["Admin"])
 def admin_create_user(
     data: AdminUserCreate,
     db: Session = Depends(get_db),
@@ -585,7 +599,7 @@ def admin_create_user(
 
 
 # CREATE STUDENT(me)
-@app.get("/students/me", response_model=StudentResponse)
+@app.get("/students/me", response_model=StudentResponse, tags=["Students"])
 def read_my_student_profile(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(role_required("student"))
@@ -606,7 +620,7 @@ def read_my_student_profile(
 
 #create Student
 
-@app.get("/students/{student_id}", response_model=StudentResponse)
+@app.get("/students/{student_id}", response_model=StudentResponse, tags = ["Students"])
 def read_student_by_id(
     student_id: int,
     db: Session = Depends(get_db),
@@ -633,7 +647,7 @@ def read_student_by_id(
     return student
 
 
-@app.get("/students/")
+@app.get("/students/", tags = ["Students"])
 def read_students(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(
@@ -644,10 +658,9 @@ def read_students(
     return students
 
 
-
 # UPDATE STUDENT
 # UPDATE STUDENT
-@app.put("/students/{student_id}", response_model=StudentResponse)
+@app.put("/students/{student_id}", response_model=StudentResponse, tags=["Students"])
 def update_student(
     student_id: int,
     student: StudentUpdate,
@@ -672,7 +685,7 @@ def update_student(
 
 # DELETE STUDENT
 # DELETE STUDENT
-@app.delete("/students/{student_id}")
+@app.delete("/students/{student_id}",tags = ["Students"])
 def delete_student(
     student_id: int,
     db: Session = Depends(get_db),
@@ -697,7 +710,7 @@ def delete_student(
 
 
 #PATCH STUDENT
-@app.patch("/students/{student_id}", response_model=StudentResponse)
+@app.patch("/students/{student_id}", response_model=StudentResponse, tags=["Students"])
 def patch_student(
     student_id: int,
     student: StudentPatch,
@@ -721,7 +734,7 @@ def patch_student(
 # ==============================
 
 # CREATE DEPARTMENT
-@app.post("/departments/", response_model=DepartmentResponse, status_code=201)
+@app.post("/departments/", response_model=DepartmentResponse, status_code=201, tags = ["Departments"])
 def create_department(
     department: DepartmentCreate,
     db: Session = Depends(get_db),
@@ -734,7 +747,7 @@ def create_department(
 
 # GET ALL DEPARTMENTS
 # GET ALL DEPARTMENTS
-@app.get("/departments/", response_model=list[DepartmentResponse])
+@app.get("/departments/", response_model=list[DepartmentResponse], tags = ["Departments"])
 def read_departments(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(role_required("admin"))
@@ -744,7 +757,7 @@ def read_departments(
 
 # GET DEPARTMENT BY ID
 # GET DEPARTMENT BY ID
-@app.get("/departments/{department_id}", response_model=DepartmentResponse)
+@app.get("/departments/{department_id}", response_model=DepartmentResponse, tags = ["Departments"])
 def read_department(
     department_id: int,
     db: Session = Depends(get_db),
@@ -763,7 +776,7 @@ def read_department(
 
 
 # UPDATE DEPARTMENT
-@app.put("/departments/{department_id}", response_model=DepartmentResponse)
+@app.put("/departments/{department_id}", response_model=DepartmentResponse, tags = ["Departments"])
 def update_department(
     department_id: int,
     department: DepartmentUpdate,
@@ -789,7 +802,7 @@ def update_department(
 
 
 # DELETE DEPARTMENT
-@app.delete("/departments/{department_id}")
+@app.delete("/departments/{department_id}", tags = ["Departments"])
 def delete_department(
     department_id: int,
     db: Session = Depends(get_db),
@@ -813,7 +826,7 @@ def delete_department(
 # ==============================
 
 # CREATE COURSE
-@app.post("/courses/", response_model=CourseResponse, status_code=201)
+@app.post("/courses/", response_model=CourseResponse, status_code=201, tags = ["Courses"])
 def create_course(
     course: CourseCreate,
     db: Session = Depends(get_db),
@@ -823,7 +836,7 @@ def create_course(
 
 
 # GET ALL COURSES
-@app.get("/courses/", response_model=list[CourseResponse])
+@app.get("/courses/", response_model=list[CourseResponse], tags = ["Courses"])
 def read_courses(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(role_required("admin"))
@@ -832,7 +845,7 @@ def read_courses(
 
 
 # GET COURSE BY ID
-@app.get("/courses/{course_id}", response_model=CourseResponse)
+@app.get("/courses/{course_id}", response_model=CourseResponse, tags = ["Courses"])
 def read_course(
     course_id: int,
     db: Session = Depends(get_db),
@@ -846,7 +859,7 @@ def read_course(
     return course
 
 # UPDATE COURSE
-@app.put("/courses/{course_id}", response_model=CourseResponse)
+@app.put("/courses/{course_id}", response_model=CourseResponse, tags = ["Courses"])
 def update_course(
     course_id: int,
     course: CourseUpdate,
@@ -863,7 +876,7 @@ def update_course(
 
 # DELETE COURSE
 
-@app.delete("/courses/{course_id}")
+@app.delete("/courses/{course_id}", tags = ["Courses"])
 def delete_course(
     course_id: int,
     db: Session = Depends(get_db),
@@ -884,7 +897,7 @@ def delete_course(
 # ==============================
 
 # CREATE STAFF
-@app.post("/staff/", response_model=StaffResponse, status_code=201)
+@app.post("/staff/", response_model=StaffResponse, status_code=201, tags = ["Staff"])
 def create_staff(
     staff: StaffCreate,
     db: Session = Depends(get_db),
@@ -896,7 +909,7 @@ def create_staff(
 
 # GET ALL STAFF
 # GET ALL STAFF
-@app.get("/staff/", response_model=list[StaffResponse])
+@app.get("/staff/", response_model=list[StaffResponse], tags = ["Staff"])
 def read_staff_members(
     db: Session = Depends(get_db),
     current_user: models.User = Depends(role_required("admin"))
@@ -905,8 +918,8 @@ def read_staff_members(
 
 # GET STAFF BY ID
 # GET STAFF BY ID / GET MY STAFF PROFILE
-@app.get("/staff/{staff_id}", response_model=StaffResponse)
-@app.get("/staff/me", response_model=StaffResponse)
+@app.get("/staff/{staff_id}", response_model=StaffResponse, tags = ["Staff"])
+@app.get("/staff/me", response_model=StaffResponse, tags = ["Staff"])
 def read_staff(
     staff_id: Optional[int] = None,
     db: Session = Depends(get_db),
@@ -956,7 +969,7 @@ def read_staff(
 
 # UPDATE STAFF
 
-@app.put("/staff/{staff_id}", response_model=StaffResponse)
+@app.put("/staff/{staff_id}", response_model=StaffResponse, tags = ["Staff"])
 def update_staff(
     staff_id: int,
     staff: StaffUpdate,
@@ -971,7 +984,7 @@ def update_staff(
     return updated_staff
 
 # DELETE STAFF
-@app.delete("/staff/{staff_id}")
+@app.delete("/staff/{staff_id}", tags = ["Staff"])
 def delete_staff(
     staff_id: int,
     db: Session = Depends(get_db),

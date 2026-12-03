@@ -1,3 +1,4 @@
+
 from sqlalchemy import (
     Column,
     Integer,
@@ -5,19 +6,19 @@ from sqlalchemy import (
     Boolean,
     Text,
     Date,
-    ForeignKey,
-    select
+    DateTime,
+    ForeignKey
 )
 from sqlalchemy.orm import relationship
-from sqlalchemy.ext.asyncio import AsyncSession
-from database import get_async_db
-from sqlalchemy import Text
-from database import Base
-from sqlalchemy import DateTime
 from datetime import datetime
 
+from database import Base
 
+
+# =====================================
 # 1. USER TABLE
+# =====================================
+
 class User(Base):
 
     __tablename__ = "users"
@@ -30,7 +31,10 @@ class User(Base):
     is_active = Column(Boolean, default=True)
 
 
+# =====================================
 # 2. DEPARTMENT TABLE
+# =====================================
+
 class Department(Base):
 
     __tablename__ = "departments"
@@ -40,11 +44,21 @@ class Department(Base):
     code = Column(String(20), unique=True, nullable=False)
     description = Column(Text)
 
-    courses = relationship("Course", back_populates="department")
-    staff_members = relationship("Staff", back_populates="department")
+    courses = relationship(
+        "Course",
+        back_populates="department"
+    )
+
+    staff_members = relationship(
+        "Staff",
+        back_populates="department"
+    )
 
 
+# =====================================
 # 3. COURSE TABLE
+# =====================================
+
 class Course(Base):
 
     __tablename__ = "courses"
@@ -60,17 +74,33 @@ class Course(Base):
         nullable=False
     )
 
-    department = relationship("Department", back_populates="courses")
-    students = relationship("Student", back_populates="course")
+    department = relationship(
+        "Department",
+        back_populates="courses"
+    )
+
+    students = relationship(
+        "Student",
+        back_populates="course"
+    )
 
 
+# =====================================
 # 4. STUDENT TABLE
+# =====================================
+
 class Student(Base):
 
     __tablename__ = "students"
 
     id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(Integer, ForeignKey("users.id"), unique=True, nullable=True)
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        unique=True,
+        nullable=True
+    )
 
     admission_number = Column(
         String(30),
@@ -90,13 +120,16 @@ class Student(Base):
     admission_year = Column(Integer)
     address = Column(Text)
 
-#Cloudinary profile picture URL
-    profile_picture_url = Column(Text,nullable = True)
+    # Cloudinary profile picture URL
+    profile_picture_url = Column(
+        Text,
+        nullable=True
+    )
 
-
-
-
-    status = Column(String(20), default="Active")
+    status = Column(
+        String(20),
+        default="Active"
+    )
 
     course_id = Column(
         Integer,
@@ -104,30 +137,35 @@ class Student(Base):
         nullable=False
     )
 
-    course = relationship("Course", back_populates="students")
+    course = relationship(
+        "Course",
+        back_populates="students"
+    )
 
-    documents = relationship('StudentDocument', 
-                              back_populates = 'student',
-                              cascade = 'all, delete-orphan'
-)
+    # Student can have multiple documents
+    documents = relationship(
+        "StudentDocument",
+        back_populates="student",
+        cascade="all, delete-orphan"
+    )
 
-student = relationship(
-    "Student",
-    back_populates="documents"
-)
 
+# =====================================
 # 5. STAFF TABLE
+# =====================================
+
 class Staff(Base):
 
     __tablename__ = "staff"
 
     id = Column(Integer, primary_key=True, index=True)
+
     user_id = Column(
-    Integer,
-    ForeignKey("users.id"),
-    unique=True,
-    nullable=True
-)
+        Integer,
+        ForeignKey("users.id"),
+        unique=True,
+        nullable=True
+    )
 
     employee_number = Column(
         String(30),
@@ -149,23 +187,60 @@ class Staff(Base):
         nullable=False
     )
 
-    department = relationship("Department", back_populates="staff_members")
+    department = relationship(
+        "Department",
+        back_populates="staff_members"
+    )
 
 
+# =====================================
+# 6. STUDENT DOCUMENT TABLE
+# =====================================
 
 class StudentDocument(Base):
+
     __tablename__ = "student_documents"
 
-    id = Column(Integer, primary_key= True, index = True)
-    student_id  = Column(Integer, ForeignKey("students.id"),nullable = False)
-    document_name = Column(String(255), nullable =False)
-    file_type = Column(String(50), nullable = False)
-    file_url = Column(Text, nullable = False)
-    public_id = Column(String(255), nullable = False)
-    uploaded_at = Column(DateTime, default = datetime.utcnow, nullable = False)
-    student = relationship("Student", back_populates = "documents")
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True
+    )
 
+    student_id = Column(
+        Integer,
+        ForeignKey("students.id"),
+        nullable=False
+    )
 
-    
+    document_name = Column(
+        String(255),
+        nullable=False
+    )
 
+    file_type = Column(
+        String(50),
+        nullable=False
+    )
 
+    file_url = Column(
+        Text,
+        nullable=False
+    )
+
+    public_id = Column(
+        String(255),
+        nullable=False
+    )
+
+    uploaded_at = Column(
+        DateTime,
+        default=datetime.utcnow,
+        nullable=False
+    )
+
+    # Each document belongs to one student
+    student = relationship(
+        "Student",
+        back_populates="documents"
+    )
