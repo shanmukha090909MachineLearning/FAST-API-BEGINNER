@@ -139,15 +139,19 @@ app = FastAPI(
         {
             "name": "Admin",
         },
+
         {
             "name": "Staff",
         },
+
         {
             "name": "Students",
         },
+
         {
             "name": "Departments"
         },
+
         {
             "name": "Courses"
         }
@@ -597,7 +601,8 @@ def admin_create_user(
 
 
 
-# CREATE STUDENT(me)
+# Get STUDENT(me) or view student
+
 @app.get("/students/me", response_model=StudentResponse, tags=["Students"])
 def read_my_student_profile(
     db: Session = Depends(get_db),
@@ -617,7 +622,7 @@ def read_my_student_profile(
 
 
 
-#create Student
+#Get Student(student_id) or view student
 
 @app.get("/students/{student_id}", response_model=StudentResponse, tags = ["Students"])
 def read_student_by_id(
