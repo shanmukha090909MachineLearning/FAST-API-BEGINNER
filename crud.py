@@ -1,4 +1,3 @@
-
 from sqlalchemy.orm import Session
 
 from models import Student, Department, Course, Staff
