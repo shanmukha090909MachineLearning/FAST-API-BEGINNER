@@ -38,8 +38,16 @@ from pwdlib import PasswordHash
 
 import models
 import crud
+import ai_tools
+import ai_agent
 import os
 from dotenv import load_dotenv
+
+
+
+
+
+
 
 from database import engine, get_db
 from schemas import (
@@ -124,6 +132,15 @@ def create_refresh_token(data: dict):
     )
 
     return encoded_jwt
+
+
+# Request schema
+class AIChatRequest(BaseModel):
+    message: str
+
+
+
+
 
 
 # Verify JWT Access Token
@@ -599,6 +616,28 @@ def admin_create_user(
             detail="Account creation failed. Check profile details and duplicate records."
         )
 
+    
+
+
+
+#Get studuent
+
+@app.get("/students/", tags = ['Students'])
+def read_students(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        roles_required(["staff", "admin"])
+    )
+):
+    students = crud.get_students(db)
+    return students
+
+
+
+
+
+
+
 
 
 # Get STUDENT(me) or view student
@@ -619,6 +658,27 @@ def read_my_student_profile(
         )
 
     return student
+
+#post student
+
+
+# CREATE STUDENT
+@app.post(
+    "/students/",
+    response_model=StudentResponse,
+    status_code=201,
+    tags=["Students"]
+)
+def create_student(
+    student: StudentCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
+    return crud.create_student(db, student)
+
+
+
+
 
 
 
@@ -651,15 +711,11 @@ def read_student_by_id(
     return student
 
 
-@app.get("/students/", tags = ["Students"])
-def read_students(
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(
-        roles_required(["staff", "admin"])
-    )
-):
-    students = crud.get_students(db)
-    return students
+
+
+
+
+
 
 
 # UPDATE STUDENT
@@ -687,7 +743,34 @@ def update_student(
     return updated_student
 
 
-# DELETE STUDENT
+
+
+#Patch Student
+@app.patch("/students/{student_id}", response_model=StudentResponse, tags=["Students"])
+def patch_student(
+    student_id: int,
+    student: StudentPatch,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
+
+    updated_student = crud.patch_student(
+        db, student_id, student
+    )
+
+    if updated_student is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Student not found"
+        )
+
+    return updated_student
+
+
+
+
+
+
 # DELETE STUDENT
 @app.delete("/students/{student_id}",tags = ["Students"])
 def delete_student(
@@ -713,26 +796,31 @@ def delete_student(
 
 
 
-#PATCH STUDENT
-@app.patch("/students/{student_id}", response_model=StudentResponse, tags=["Students"])
-def patch_student(
-    student_id: int,
-    student: StudentPatch,
-    db: Session = Depends(get_db),
-    current_user: models.User = Depends(role_required("admin"))
-):
 
-    updated_student = crud.patch_student(
-        db, student_id, student
+
+
+
+
+@app.get("/ai/test-my-profile", tags=["AI Agent"])
+def ai_test_my_profile(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("student"))
+):
+    student_profile = ai_tools.get_my_student_profile(
+        db,
+        current_user.id
     )
 
-    if updated_student is None:
+    if student_profile is None:
         raise HTTPException(
             status_code=404,
-            detail="Student not found"
+            detail="Student profile not found"
         )
 
-    return updated_student
+    return student_profile
+
+
+
 # ==============================
 # DEPARTMENT API ENDPOINTS
 # ==============================
@@ -749,7 +837,7 @@ def create_department(
 
 
 
-# GET ALL DEPARTMENTS
+
 # GET ALL DEPARTMENTS
 @app.get("/departments/", response_model=list[DepartmentResponse], tags = ["Departments"])
 def read_departments(
@@ -800,6 +888,40 @@ def update_department(
     return updated_department
 
 
+
+
+
+
+
+
+#Patch DEPARTMENT
+
+@app.patch(
+    "/departments/{department_id}",
+    response_model=DepartmentResponse,
+    tags=["Departments"]
+)
+def patch_department(
+    department_id: int,
+    department_data: DepartmentUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
+    department = crud.get_department(db, department_id)
+
+    if department is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Department not found"
+        )
+
+    updated_department = crud.update_department(
+        db,
+        department_id,
+        department_data
+    )
+
+    return updated_department
 
 
 
@@ -876,6 +998,38 @@ def update_course(
         raise HTTPException(status_code=404, detail="Course not found")
 
     return updated_course
+
+
+
+#Patch COURSE
+
+@app.patch(
+    "/courses/{course_id}",
+    response_model=CourseResponse,
+    tags=["Courses"]
+)
+def patch_course(
+    course_id: int,
+    course_data: CourseUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
+    course = crud.get_course(db, course_id)
+
+    if course is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Course not found"
+        )
+
+    updated_course = crud.update_course(
+        db,
+        course_id,
+        course_data
+    )
+
+    return updated_course
+
 
 
 # DELETE COURSE
@@ -980,6 +1134,41 @@ def update_staff(
 
     return updated_staff
 
+
+#PATCH STAFF
+
+@app.patch(
+    "/staff/{staff_id}",
+    response_model=StaffResponse,
+    tags=["Staff"]
+)
+def patch_staff(
+    staff_id: int,
+    staff_data: StaffUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("admin"))
+):
+    staff_member = crud.get_staff(db, staff_id)
+
+    if staff_member is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Staff member not found"
+        )
+
+    updated_staff = crud.update_staff(
+        db,
+        staff_id,
+        staff_data
+    )
+
+    return updated_staff
+
+
+
+
+
+
 # DELETE STAFF
 @app.delete("/staff/{staff_id}", tags = ["Staff"])
 def delete_staff(
@@ -1028,6 +1217,137 @@ async def get_students_async(
 
     return students
 
+
+
+
+
+
+
+
+
+@app.get("/ai/test-tool-execution", tags=["AI Agent"])
+def test_ai_tool_execution(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(role_required("student"))
+):
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are a Student Management AI Assistant. "
+                "When asked for the student's own profile, "
+                "use get_my_student_profile. "
+                "Explain the retrieved information clearly. "
+                "Never invent student information."
+            )
+        },
+        {
+            "role": "user",
+            "content": "Show me my student profile."
+        }
+    ]
+
+    # Step 1: Ask Qwen3
+    response = ai_agent.ask_qwen3(messages)
+
+    # Step 2: Execute the requested tool and send its result
+    # back to Qwen3 for a natural-language answer.
+    answer = ai_agent.complete_tool_call(
+        messages,
+        response,
+        db,
+        current_user
+    )
+
+    return {
+        "answer": answer
+    }
+
+
+
+
+
+
+@app.post("/ai/chat", tags=["AI Agent"])
+def ai_chat(
+    request: AIChatRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(
+        roles_required(["admin", "staff", "student"])
+    )
+):
+
+
+
+    message = request.message.lower()
+
+    if current_user.role == "student" and any(
+        word in message
+        for word in ["profile", "course", "admission", "my details"]
+    ):
+        profile = ai_tools.get_my_profile(
+            db,
+            current_user.id,
+            current_user.role
+        )
+
+        if profile is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Student profile not found"
+            )
+
+        if "course" in message:
+            course_name = profile.get("course_name")
+            course_id = profile.get("course_id")
+
+            if course_name is None:
+                answer = (
+                    f"Your course ID is {course_id}, "
+                    "but no linked course name was found in the database."
+                )
+            else:
+                answer = (
+                    f"Your course is {course_name} "
+                    f"(Course ID: {course_id})."
+                )
+
+            return {"answer": answer}
+
+
+
+
+
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                            "You are a Student Management AI Assistant. "
+                            "Answer clearly and accurately. "
+                            "Use get_my_profile when a user asks about their own profile "
+                            "or personal course details. "
+                            "Use get_all_students when an admin requests all student records. "
+                            "Never invent database information. "
+                            "Never claim to have retrieved records unless a tool returns them."
+                        )
+        },
+        {
+            "role": "user",
+            "content": request.message
+        }
+    ]
+
+    response = ai_agent.ask_qwen3(messages)
+
+    answer = ai_agent.complete_tool_call(
+        messages,
+        response,
+        db,
+        current_user
+    )
+
+    return {"answer": answer}
 
 
 
